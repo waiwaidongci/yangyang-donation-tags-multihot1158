@@ -68,6 +68,14 @@ curl --fail http://127.0.0.1:18300/api/auth/login \
 
 调优字段为 `min_stock_support`。可查阅 `backend/src/domain/algorithm.py` 中的拟合、指标和导出字段。`fixture.py` 固定模拟数据随机种子，作业保存输入哈希及算法参数。演示数据用于验证代码和交接流程，门槛为该模拟团队的验收设置。
 
+## 纸签词表对照与并发取货
+
+每个捐赠点有一套本地纸签叫法（每站最多 8 个），总站下发等量的获批词表。同一件衣物的双签记录同时给出两侧标签，`POST /api/tag-stations` 建站后用 `POST /api/tag-stations/{id}/double-records` 逐条登记，再由 `POST /api/tag-stations/{id}/fit` 拟合一一对照。
+
+拟合枚举所有一一映射，统计让衣物两侧标签**完全一致**的件数，保留达到最大件数的**全部**映射（平局全保留，按字典序输出）。版本号逐次递增，`GET /api/tag-stations/{id}/fit` 读取当前版本。登记衣物（`.../garments`）只能用词站内的本地签，领用单（`.../requisitions`）只能用词站内的获批签。
+
+取货走 `POST .../requisitions/{rid}/pick`：一件衣物只有在**每套保留映射下**都满足领用单的全部必需标签、尺码一致且未被占用时才可派；无候选时返回 `no_eligible_stock`。晚到的双签记录与取货并发时，二者都先锁站点行，先确认的事务生效。重新拟合会用新映射复核所有在派件，不再合用的已拣件立即隔离（`quarantined`），原单可从余货补配，补配记录标 `supplement` 并带映射版本；隔离件必须经 `POST .../garments/{gid}/accept-return` 验收入库（状态转为 `returned`）才能再派。`GET .../requisitions/{rid}/readback` 回读原配、各次补配依据与当前生效拣件。写操作均落入 `audit_events`。
+
 ## 源码
 
 - `backend/src/domain/` 定义观测、算法、复核门槛和样本。
